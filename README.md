@@ -2,7 +2,34 @@
 
 Usage Meter is a Claude Code mod that shows your plan limits and context use in a band above the prompt. It estimates whether you will reach a limit before it resets, and can compact the conversation for you.
 
-It is not published yet, so there is no marketplace install line. [docs/requirements.md](docs/requirements.md) defines this first version.
+## Install
+
+In a Claude Code terminal session, run:
+
+```
+/plugin install usage-meter --marketplace dpmedeiros/agent-usage-meter-plugin
+```
+
+Answer `y` to add the marketplace, press Enter to install for your user scope, then accept or change the automatic compaction threshold. The band appears without a restart.
+
+From a shell, run:
+
+```
+claude plugin install usage-meter --marketplace dpmedeiros/agent-usage-meter-plugin
+```
+
+In the desktop app, open the Code tab, choose **+** next to the prompt box, then **Plugins**, **Add marketplace**. Enter `dpmedeiros/agent-usage-meter-plugin` and choose **Add plugin**.
+
+The one-step install needs Claude Code 2.1.275 or later. The mod was tested on 2.1.357. Limits show only when Claude Code reports them, which is on subscription plans, or for a spend limit through a Claude gateway.
+
+To update, refresh the marketplace and then the plugin:
+
+```
+claude plugin marketplace update agent-usage-meter-plugin
+claude plugin update usage-meter@agent-usage-meter-plugin
+```
+
+To remove it, run `claude plugin uninstall usage-meter@agent-usage-meter-plugin`. To hide the band without uninstalling, run `/usage-meter off`.
 
 ## What the band shows
 
@@ -79,6 +106,14 @@ Requests are lower case. Anything else answers with the usage line and changes n
 The mod makes no network requests, starts no processes, reads no files and calls no model. It never reads your conversation, prompts or tool input. It takes its figures from Claude Code, and stores only its own settings and the last limits reading through Claude Code's mod store.
 
 ## Development
+
+[docs/requirements.md](docs/requirements.md) defines this first version. To run the mod from a clone, without installing it:
+
+```
+claude --plugin-dir ./agent-usage-meter-plugin
+```
+
+To test and check it:
 
 ```
 claude plugin test .       # unit tests and acceptance tests
