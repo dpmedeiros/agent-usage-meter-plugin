@@ -95,6 +95,9 @@ These settle cases the rules above leave open.
 - **R19.** A turn the user interrupted, or one that ended in an error or a refusal, does not trigger automatic compaction.
 - **R20.** Below about 80 usable columns the collapsed line may wrap. Nothing may be cut off.
 - **R21.** Commands and buttons take effect and answer without waiting for a setting to be saved. While the R18 check has no answer, no automatic request is made.
+- **R22.** `status`, `auto on` and the `auto` button use the current session's saved setting even when it has not been loaded yet, as just after `/resume`. They may wait for that one read, but never for a save or a refresh. If it cannot be read, use `Auto off` and the P6 default.
+- **R23.** Pressing the `auto` button does what its label offered: `Auto off` turns automatic compaction on, and `Auto <n>%` turns it off, even if the saved setting differs from the label.
+- **R24.** Between sessions, the last choice to be saved wins. A choice that could not be saved applies in its own session and is saved when the store works again, even over a choice another session saved meanwhile.
 
 ## Deferred
 

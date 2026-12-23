@@ -7,10 +7,10 @@ Two review rounds found the same kind of defect: a setting had several copies, a
 1. **`$.state` decides.** Within a running session, the switch, the layout and each session ID's automatic compaction setting are read from `$.state`. It survives a hot reload; process memory does not, so no setting or marker is kept in process memory.
 2. **The unsaved marker is part of the value.** Each held value records whether it still has to be saved. Both change in one `update`.
 3. **A choice is held first.** `on`, `off`, the layout and `auto` changes write `$.state` before any store access. Turning automatic compaction off does not need the stored threshold first; the threshold is kept or filled in when the setting is saved.
-4. **Store work for settings runs one step at a time.** Saves and refreshes share one queue in the process, so a refresh cannot overlap a save and saves land in order. A save writes the value held when it runs. It clears the marker only if that value is still held.
+4. **Store work for settings runs one step at a time.** Saves and refreshes share one queue in the process, so a refresh cannot overlap a save and saves land in order. A save writes the value held when it runs. It clears the marker only if that value is still held. Loading a session's setting is only a read, so it does not join the queue. It fills in the held value only if there is none, inside one `update`.
 5. **A refresh never replaces an unsaved value.** This is checked inside the `update` that would replace it.
 6. **Requests check again.** Just before each automatic request, check the saved switch (R18), then the held switch and this session's held setting, with no store access between the last check and the request.
-7. **The store holds nothing up.** Drawing, `session.start` and turn hooks do not wait for the store.
+7. **The store holds nothing up.** Drawing, `session.start` and turn hooks do not wait for the store. `status`, `auto on` and the `auto` button may wait for one read of a setting that is not loaded, never for the queue. A session known to have no saved setting is held as loaded, so it is not read again.
 
 If the store hangs, the queue waits. Held values still apply, and nothing is lost that could have been saved.
 
