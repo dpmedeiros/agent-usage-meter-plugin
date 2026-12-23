@@ -2,8 +2,8 @@ import type { EngineInterface } from 'claude-code'
 
 import { stopAttempts } from './auto-attempts'
 import type { Mod } from './mod'
-import { chooseAuto, chooseShared, refresh, settingWithThreshold } from './settings'
-import { changeReading, pulse, readReading } from './state'
+import { chooseAuto, chooseShared, choicesMade, refresh, settingWithThreshold } from './settings'
+import { changeReading, pulse, readAuto, readReading } from './state'
 import type { AutoSetting, HeldAuto } from './state'
 import { currentSessionId, loadReading } from './store'
 
@@ -32,15 +32,21 @@ export async function toggleLayout($: EngineInterface, mod: Mod): Promise<void> 
 /** Turns automatic compaction on for this session, at `percent` or the session's last threshold or the default. */
 export async function turnAutoOn($: EngineInterface, mod: Mod, percent?: number): Promise<AutoSetting> {
   const sessionId = await knownSessionId($)
+  const change = (held: HeldAuto | null): AutoSetting => ({
+    isOn: true,
+    percent: percent ?? held?.percent ?? mod.defaultPercent,
+  })
 
-  if (percent === undefined) {
-    await settingWithThreshold($, sessionId)
+  if (percent !== undefined) {
+    return chooseAuto($, mod.queue, { sessionId, change })
   }
 
-  return chooseAuto($, mod.queue, {
-    sessionId,
-    change: held => ({ isOn: true, percent: percent ?? held?.percent ?? mod.defaultPercent }),
-  })
+  // The wait for the threshold may be overtaken by a later choice, which then stands (R25).
+  const after = choicesMade(await readAuto($, sessionId))
+
+  await settingWithThreshold($, sessionId)
+
+  return chooseAuto($, mod.queue, { sessionId, change, after })
 }
 
 /** Turns automatic compaction off for this session, keeping its threshold if known. Ends attempts first (P4, R17). */
