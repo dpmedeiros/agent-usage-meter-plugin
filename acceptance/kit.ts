@@ -208,7 +208,8 @@ function usageOf(rig: Rig): SessionUsage {
 
 async function answerCompact(rig: Rig, e: SessionCompactInput): Promise<SessionCompactResult> {
   rig.compactions.push(e)
-  if (e.trigger === 'plugin') {
+  // The test harness leaves `trigger` out of the mod's own calls, where a session has 'plugin'. Tests always name one.
+  if (e.trigger === undefined || e.trigger === 'plugin') {
     rig.compactTimes.push(rig.clock.now())
   }
 
