@@ -81,6 +81,12 @@ These settle cases the rules above leave open.
 - **R5.** Context text is rounded as in L2. A bar's percentage is the rounded figure, held between 0 and 100. With no context figure the bar is empty and the colour is normal.
 - **R6.** An `autoCompactPercent` that is not a whole number is invalid and gives 30.
 - **R7.** Commands are lower case. Ignore whitespace around the request and accept any amount between words. `auto <n>` takes exactly two digits, with no sign, leading zero or decimal point.
+- **R8.** `/usage-meter off` suspends automatic compaction and keeps each session's setting. `/usage-meter on` resumes it from the next completed turn.
+- **R9.** After five refusals, do nothing further, without a toast, until the next turn completes.
+- **R10.** Only a main-conversation turn stops the retries in P4. A subagent's turn does not.
+- **R11.** Any refusal of a `Compact` press gives the P1 waiting toast, whatever the reason.
+- **R12.** The `as of` note (L5) appears in both layouts.
+- **R13.** The first automatic attempt is immediate. The threshold check uses `$.session.usage()` at the end of the turn.
 
 ## Deferred
 
