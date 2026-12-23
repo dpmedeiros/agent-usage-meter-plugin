@@ -1,0 +1,19 @@
+{
+  "name": "usage-meter",
+  "version": "0.1.0",
+  "description": "Shows plan limits, a pace forecast and context use above the prompt, and can compact the conversation for you.",
+  "author": { "name": "Daniel Medeiros" },
+  "license": "Apache-2.0",
+  "keywords": ["usage", "limits", "context", "compact"],
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "autoCompactPercent": {
+      "type": "number",
+      "title": "Automatic compaction threshold",
+      "description": "Context use, as a percentage from 15 to 99, at which automatic compaction compacts the conversation.",
+      "default": 30,
+      "min": 15,
+      "max": 99
+    }
+  }
+}
