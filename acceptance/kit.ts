@@ -38,6 +38,7 @@ const PERSON = { kind: 'composer' } as const
 const PRESENTATION = { isFullscreen: false, columns: 80 } as const
 const CONTEXT_WINDOW = 200_000
 const LOOK_STEP = 50
+const SETTLE_ROUNDS = 10
 const BAND_PROPS = {
   hasSurvey: false,
   isCollapsed: false,
@@ -676,9 +677,18 @@ export async function finishesWithin(rig: Rig, ms: number, work: Promise<unknown
     },
     () => undefined,
   )
+  await letFinish(rig, () => isFinished)
   await rig.clock.advance(ms)
+  await letFinish(rig, () => isFinished)
 
   return isFinished
+}
+
+/** Gives work that waits for no timer the rounds it needs: a command takes more than one to answer. */
+async function letFinish(rig: Rig, isFinished: () => boolean): Promise<void> {
+  for (let round = 0; round < SETTLE_ROUNDS && !isFinished(); round += 1) {
+    await rig.clock.settle()
+  }
 }
 
 /** The result of `work`, which must settle while the clock moves on by at most `ms`. The clock stops once it has. */

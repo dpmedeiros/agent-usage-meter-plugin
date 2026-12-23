@@ -1,4 +1,4 @@
-// Acceptance: C3 and R16-R17 when the store never answers. The session goes on, `off` applies, and what the person
+// Acceptance: C3, R16-R17 and R21 when the store never answers. The session goes on, `off` applies, and what the person
 // chose meanwhile wins over what the store says later.
 import { expect, test } from 'claude-code/testing'
 
@@ -104,8 +104,9 @@ for (const { name, hang } of HANGS) {
     expect(rig.compactTimes, 'the first attempt').toHaveLength(1)
     hang(rig)
 
-    // Whether the command answers over such a store is not settled by the requirements, so it is not awaited.
-    leaveRunning(ask(rig, 'off'))
+    const answer = ask(rig, 'off')
+    leaveRunning(answer)
+    expect(await finishesAtOnce(rig, answer), 'off answers at once').toBe(true)
     await rig.clock.advance(MINUTE)
 
     await during(rig, PATIENCE, expectBandAbsent(band))
