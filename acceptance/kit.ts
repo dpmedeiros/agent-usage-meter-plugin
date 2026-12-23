@@ -14,6 +14,7 @@ import type {
   SessionRateLimit,
   SessionUsage,
   TurnCompleteInput,
+  TurnCompleteReason,
   TurnStartInput,
   TurnStepChunk,
   TurnStepInput,
@@ -61,6 +62,9 @@ export type CompactBehavior =
 
 type StoredEntry = { value: unknown; version: number }
 
+/** A change that landed in `$.store`. A deletion has no `entry`. */
+export type StoreChange = { key: string; entry?: { value: unknown } }
+
 /** What `$.store` keeps between sessions. Hand one disk to several rigs, one test each, to restart over it. */
 export type Disk = Map<string, StoredEntry>
 
@@ -77,9 +81,18 @@ export type Rig = {
   limits: SessionRateLimit[]
   contextPercent: number | undefined
   compact: CompactBehavior
+  /** The context figure once a compaction ends: none until the next response, as in a session, or left as it was. */
+  contextAfterCompact: 'none' | 'unchanged' | number
+  /** Reads and writes both reject. The next two break one side only. */
   isStoreBroken: boolean
+  isReadBroken: boolean
+  isWriteBroken: boolean
+  /** How long the store takes to answer. A write lands when it answers. */
+  readMs: number
+  writeMs: number
   isUsageBroken: boolean
 
+  storeChanges: StoreChange[]
   /** When each compaction the mod asked for reached the engine. */
   compactTimes: number[]
   compactions: SessionCompactInput[]
@@ -114,8 +127,14 @@ function createRig(setup: RigSetup): Rig {
     limits: [],
     contextPercent: undefined,
     compact: { kind: 'compacts' },
+    contextAfterCompact: 'unchanged',
     isStoreBroken: setup.isStoreBroken ?? false,
+    isReadBroken: false,
+    isWriteBroken: false,
+    readMs: 0,
+    writeMs: 0,
     isUsageBroken: setup.isUsageBroken ?? false,
+    storeChanges: [],
     compactTimes: [],
     compactions: [],
     toasts: [],
@@ -139,14 +158,60 @@ function createRig(setup: RigSetup): Rig {
 }
 
 function registerStore(rig: Rig, on: On): void {
-  on('store.get', (_, e) => readEntry(rig, e.key, e.isVersioned === true))
-  on('store.set', (_, e) => writeEntry(rig, e))
-  on('store.delete', (_, e) => deleteEntry(rig, e))
-  on('store.keys', () => (rig.isStoreBroken ? { deny: 'the disk is gone' } : { value: [...rig.disk.keys()] }))
+  on('store.get', async (_, e) => {
+    await delay(rig, rig.readMs)
+
+    return readEntry(rig, e.key, e.isVersioned === true)
+  })
+  on('store.set', async (_, e) => {
+    await delay(rig, rig.writeMs)
+
+    return writeEntry(rig, e)
+  })
+  on('store.delete', async (_, e) => {
+    await delay(rig, rig.writeMs)
+
+    return deleteEntry(rig, e)
+  })
+  on('store.keys', async () => {
+    await delay(rig, rig.readMs)
+
+    return failsReads(rig) ? { deny: 'the disk is gone' } : { value: [...rig.disk.keys()] }
+  })
+}
+
+async function delay(rig: Rig, ms: number): Promise<void> {
+  if (ms > 0) {
+    await rig.clock.sleep(ms)
+  }
+}
+
+function failsReads(rig: Rig): boolean {
+  return rig.isStoreBroken || rig.isReadBroken
+}
+
+function failsWrites(rig: Rig): boolean {
+  return rig.isStoreBroken || rig.isWriteBroken
+}
+
+/** Another session over the same store makes `changes`, which this session is not told of. */
+export function changeFromOutside(rig: Rig, changes: StoreChange[]): void {
+  for (const change of changes) {
+    applyChange(rig.disk, change)
+  }
+}
+
+function applyChange(disk: Disk, { key, entry }: StoreChange): void {
+  if (entry === undefined) {
+    disk.delete(key)
+    return
+  }
+
+  disk.set(key, { value: entry.value, version: (disk.get(key)?.version ?? 0) + 1 })
 }
 
 function readEntry(rig: Rig, key: string, isVersioned: boolean): OpEventResult<'store.get'> {
-  if (rig.isStoreBroken) {
+  if (failsReads(rig)) {
     return { deny: 'the disk is gone' }
   }
 
@@ -158,7 +223,7 @@ function readEntry(rig: Rig, key: string, isVersioned: boolean): OpEventResult<'
 type EntryWrite = { key: string; value: unknown; ifVersion?: number }
 
 function writeEntry(rig: Rig, { key, value, ifVersion }: EntryWrite): OpEventResult<'store.set'> {
-  if (rig.isStoreBroken) {
+  if (failsWrites(rig)) {
     return { deny: 'the disk is gone' }
   }
 
@@ -167,13 +232,13 @@ function writeEntry(rig: Rig, { key, value, ifVersion }: EntryWrite): OpEventRes
     return { value: { isSet: false, version } }
   }
 
-  rig.disk.set(key, { value: JSON.parse(JSON.stringify(value)), version: version + 1 })
+  recordChange(rig, { key, entry: { value: JSON.parse(JSON.stringify(value)) } })
 
   return { value: ifVersion === undefined ? undefined : { isSet: true, version: version + 1 } }
 }
 
 function deleteEntry(rig: Rig, { key, ifVersion }: Omit<EntryWrite, 'value'>): OpEventResult<'store.delete'> {
-  if (rig.isStoreBroken) {
+  if (failsWrites(rig)) {
     return { deny: 'the disk is gone' }
   }
 
@@ -182,9 +247,14 @@ function deleteEntry(rig: Rig, { key, ifVersion }: Omit<EntryWrite, 'value'>): O
     return { value: { isDeleted: false, version } }
   }
 
-  rig.disk.delete(key)
+  recordChange(rig, { key })
 
   return { value: ifVersion === undefined ? undefined : { isDeleted: true, version: 0 } }
+}
+
+function recordChange(rig: Rig, change: StoreChange): void {
+  applyChange(rig.disk, change)
+  rig.storeChanges.push(change)
 }
 
 function registerSession(rig: Rig, on: On): void {
@@ -220,10 +290,18 @@ async function answerCompact(rig: Rig, e: SessionCompactInput): Promise<SessionC
       return { skip: rig.compact.reason }
     case 'takes':
       await rig.clock.sleep(rig.compact.ms)
-      return { messages: [SUMMARY] }
+      return finishCompact(rig)
     case 'compacts':
-      return { messages: [SUMMARY] }
+      return finishCompact(rig)
   }
+}
+
+function finishCompact(rig: Rig): SessionCompactResult {
+  if (rig.contextAfterCompact !== 'unchanged') {
+    rig.contextPercent = rig.contextAfterCompact === 'none' ? undefined : rig.contextAfterCompact
+  }
+
+  return { messages: [SUMMARY] }
 }
 
 function registerTurns(rig: Rig, on: On): void {
@@ -317,11 +395,15 @@ export async function openRig(setup: RigSetup): Promise<Rig> {
   return rig
 }
 
-/** `/clear` or `/resume`: the process goes on under another session ID, and the engine raises no `session.start`. */
+/**
+ * `/clear` or `/resume`: the process goes on under another session ID. The engine raises no `session.start`, and has no
+ * context figure until the next response.
+ */
 export async function switchSession(rig: Rig, reason: 'clear' | 'resume', sessionId: string): Promise<void> {
   const ending = rig.sessionId
   await rig.$.session.end({ reason, sessionId: ending, resume: { id: ending } })
   rig.sessionId = sessionId
+  rig.contextPercent = undefined
   await rig.clock.settle()
 }
 
@@ -333,7 +415,10 @@ export function limit(rig: Rig, kind: string, { percentUsed, resetsIn }: LimitSp
 
 export type Figures = { limits?: SessionRateLimit[]; contextPercent?: number }
 
-/** The engine measures the session: `$.session.usage()` answers the new figures and `session.measure` carries them. */
+/**
+ * The engine measures the session: `$.session.usage()` answers the new figures and `session.measure` carries every
+ * figure, with `changed` naming only the units given here.
+ */
 export async function measure(rig: Rig, figures: Figures): Promise<void> {
   const changed: UsageUnit[] = []
   if (figures.limits !== undefined) {
@@ -354,6 +439,15 @@ export function turnEnd(turnId: string, agentId?: string): TurnCompleteInput {
   const end = { answer: 'done', durationMs: 5, isAborted: false, turnId, reason: 'answer' } as const
 
   return agentId === undefined ? end : { ...end, agentId }
+}
+
+/** How the engine closes a main-conversation turn that ended for `reason`. */
+export function turnEndFor(turnId: string, reason: TurnCompleteReason): TurnCompleteInput {
+  const fields = { answer: '', durationMs: 5, isAborted: reason === 'aborted', turnId }
+
+  return reason === 'refusal'
+    ? { ...fields, reason, refusal: { category: null, explanation: null } }
+    : { ...fields, reason }
 }
 
 export async function startTurn(rig: Rig): Promise<string> {

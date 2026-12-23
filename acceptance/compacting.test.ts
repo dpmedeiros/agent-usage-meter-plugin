@@ -1,4 +1,4 @@
-// Acceptance: P1-P6 with R6 and R9-R11. Times are the moments at which the mod's `$.session.compact()` reached the
+// Acceptance: P1-P6 with R6, R9-R11 and R19. Times are the moments at which the mod's `$.session.compact()` reached the
 // engine.
 import { expect, test } from 'claude-code/testing'
 
@@ -23,6 +23,7 @@ import {
   switchSession,
   turnAutoOn,
   turnEnd,
+  turnEndFor,
 } from './kit'
 import type { Surface } from './kit'
 
@@ -146,6 +147,22 @@ test("a subagent's completion never compacts", async ($, on) => {
   await runTurn(rig, 80)
   expect(rig.compactTimes, 'after the main conversation').toHaveLength(1)
 })
+
+for (const reason of ['aborted', 'error', 'refusal'] as const) {
+  test(`a turn that ends with "${reason}" does not compact, and the next answered one does`, async ($, on) => {
+    const rig = await openRig({ $, on })
+    await turnAutoOn(rig, 30)
+    const turnId = await startTurn(rig)
+    await measure(rig, { contextPercent: 80 })
+
+    await $.turn.complete(turnEndFor(turnId, reason))
+    await rig.clock.advance(MINUTE)
+    expect(rig.compactTimes, `after "${reason}"`).toHaveLength(0)
+
+    await runTurn(rig, 80)
+    expect(rig.compactTimes, 'after an answer').toHaveLength(1)
+  })
+}
 
 test('a turn completes while its automatic compaction is still running', async ($, on) => {
   const rig = await openRig({ $, on })
