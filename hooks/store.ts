@@ -1,12 +1,12 @@
 import type { EngineInterface } from 'claude-code'
 
-import type { UsageMeterLayout, UsageMeterLimit, UsageMeterReading } from '../types'
+import type { UsageMeterLimit, UsageMeterReading } from '../types'
 import { isThreshold } from './compaction'
+import type { AutoSetting, SharedKey, SharedValues } from './state'
 
-// What survives a restart, shared by every session. Each function here swallows a store failure (C3) and says so in
-// its result, so that a store that rejects costs the mod its memory and nothing else.
-const KEY_IS_ON = 'isOn'
-const KEY_LAYOUT = 'layout'
+// What survives a restart. Each function here swallows a store failure (C3) and says so in its result, so that a store
+// that rejects costs the mod its saved settings and nothing else. Nothing here decides what a session shows: `$.state`
+// does, and the store is read to fill it and written to keep it.
 const KEY_READING = 'reading'
 const KEY_AUTO = 'auto'
 
@@ -16,18 +16,10 @@ const MAX_ENTRIES = 100
 const TOUCH_AFTER_MS = DAY_MS
 const WRITE_ATTEMPTS = 5
 
-/** A session's automatic compaction: whether it is on, and the threshold last chosen for it, if any. */
-export type AutoSetting = { isOn: boolean; percent?: number }
-
-/** What this process knows of each session's setting, for a store that fails. Lost on a hot reload. */
-export type AutoMemory = Map<string, AutoSetting>
-
 type AutoEntry = AutoSetting & { id: string; touchedAt: number }
 
-export type Shared = { isOn?: boolean; layout?: UsageMeterLayout }
-
-/** A setting every session shares. */
-export type SharedKey = keyof Shared
+/** The saved values of the shared settings; one that is unset, invalid or unreadable is left out. */
+export type SavedShared = Partial<SharedValues>
 
 async function attempt<T>(work: () => Promise<T>): Promise<T | undefined> {
   try {
@@ -58,39 +50,39 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Settings for every session (M1, B5)
+// Settings for every session (M1, B5). The store key of each is its name.
 // ---------------------------------------------------------------------------------------------------------------
 
 /** The saved band switch, or undefined when it is unset, invalid or unreadable. */
 export async function loadSavedIsOn($: EngineInterface): Promise<boolean | undefined> {
-  const isOn = await attempt(() => $.store.get(KEY_IS_ON))
+  const isOn = await attempt(() => $.store.get('isOn'))
 
   return typeof isOn === 'boolean' ? isOn : undefined
 }
 
-/** The saved band switch and layout; a value that is unset, invalid or unreadable is left out. */
-export async function loadShared($: EngineInterface): Promise<Shared> {
+/** The saved band switch and layout. */
+export async function loadShared($: EngineInterface): Promise<SavedShared> {
   const isOn = await loadSavedIsOn($)
-  const layout = await attempt(() => $.store.get(KEY_LAYOUT))
-  const shared: Shared = {}
+  const layout = await attempt(() => $.store.get('layout'))
+  const saved: SavedShared = {}
 
   if (isOn !== undefined) {
-    shared.isOn = isOn
+    saved.isOn = isOn
   }
   if (layout === 'collapsed' || layout === 'expanded') {
-    shared.layout = layout
+    saved.layout = layout
   }
 
-  return shared
+  return saved
 }
 
-/** Each save says whether it landed: a value that did not stays this session's own (R16). */
-export async function saveIsOn($: EngineInterface, isOn: boolean): Promise<boolean> {
-  return succeeds(() => $.store.set(KEY_IS_ON, isOn))
-}
-
-export async function saveLayout($: EngineInterface, layout: UsageMeterLayout): Promise<boolean> {
-  return succeeds(() => $.store.set(KEY_LAYOUT, layout))
+/** Saves one shared setting, and says whether it landed: a value that did not stays this session's own (R16). */
+export async function saveShared<K extends SharedKey>(
+  $: EngineInterface,
+  key: K,
+  value: SharedValues[K],
+): Promise<boolean> {
+  return succeeds(() => $.store.set(key, value))
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -161,48 +153,34 @@ function isLimit(value: unknown): value is UsageMeterLimit {
 // is dropped, and so is the oldest once there are more than 100. A session that stays open refreshes its own entry
 // once a day, at the start of the session and when it changes its setting.
 
-/** The setting of a session: this process's memory first, then the store; off when there is neither. */
-export async function loadAuto(
-  $: EngineInterface,
-  memory: AutoMemory,
-  sessionId: string | undefined,
-): Promise<AutoSetting> {
-  if (sessionId === undefined) {
-    return { isOn: false }
-  }
-
-  const remembered = memory.get(sessionId)
-  if (remembered !== undefined) {
-    return remembered
-  }
-
+/** A session's saved setting: off when it has none, undefined when the store cannot be read. */
+export async function loadSavedAuto($: EngineInterface, sessionId: string): Promise<AutoSetting | undefined> {
   const entries = await attempt(async () => parseEntries(await $.store.get(KEY_AUTO)))
-  const entry = entries?.find(candidate => candidate.id === sessionId)
+
+  if (entries === undefined) {
+    return undefined
+  }
+
+  const entry = entries.find(candidate => candidate.id === sessionId)
 
   return entry === undefined ? { isOn: false } : settingOf(entry)
 }
 
-/** Remembers a session's setting at once, for this process, whether or not it can be saved (R16). */
-export function rememberAuto(memory: AutoMemory, sessionId: string | undefined, setting: AutoSetting): void {
-  if (sessionId !== undefined) {
-    memory.set(sessionId, setting)
-  }
-}
-
-/** Saves a session's setting. A session whose ID is unknown has it in memory alone. Never rejects. */
+/**
+ * Saves a session's setting, and says whether it landed. A setting that has no threshold keeps the one saved for the
+ * session, if any.
+ */
 export async function saveAuto(
   $: EngineInterface,
-  change: { sessionId: string | undefined; setting: AutoSetting; now: number },
-): Promise<void> {
+  change: { sessionId: string; setting: AutoSetting; now: number },
+): Promise<boolean> {
   const { sessionId, setting, now } = change
 
-  if (sessionId !== undefined) {
-    await changeEntries($, now, entries => withEntry(entries, entryOf(sessionId, setting, now)))
-  }
+  return changeEntries($, now, entries => withEntry(entries, entryOf(sessionId, setting, entries, now)))
 }
 
 /** Marks a saved session setting as in use, when it has not been touched for a day. */
-export async function keepAuto($: EngineInterface, sessionId: string | undefined, now: number): Promise<void> {
+export async function keepAuto($: EngineInterface, sessionId: string, now: number): Promise<void> {
   const entries = await attempt(async () => parseEntries(await $.store.get(KEY_AUTO)))
 
   if (touched(entries ?? [], sessionId, now) !== undefined) {
@@ -214,7 +192,7 @@ function withEntry(entries: AutoEntry[], added: AutoEntry): AutoEntry[] {
   return [...entries.filter(entry => entry.id !== added.id), added]
 }
 
-function touched(entries: AutoEntry[], sessionId: string | undefined, now: number): AutoEntry[] | undefined {
+function touched(entries: AutoEntry[], sessionId: string, now: number): AutoEntry[] | undefined {
   const own = entries.find(entry => entry.id === sessionId)
 
   if (own === undefined || now - own.touchedAt < TOUCH_AFTER_MS) {
@@ -224,11 +202,12 @@ function touched(entries: AutoEntry[], sessionId: string | undefined, now: numbe
   return entries.map(entry => (entry === own ? { ...entry, touchedAt: now } : entry))
 }
 
-function entryOf(id: string, setting: AutoSetting, touchedAt: number): AutoEntry {
+function entryOf(id: string, setting: AutoSetting, entries: AutoEntry[], touchedAt: number): AutoEntry {
   const entry: AutoEntry = { id, isOn: setting.isOn, touchedAt }
+  const percent = setting.percent ?? entries.find(saved => saved.id === id)?.percent
 
-  if (setting.percent !== undefined) {
-    entry.percent = setting.percent
+  if (percent !== undefined) {
+    entry.percent = percent
   }
 
   return entry
@@ -240,20 +219,22 @@ function settingOf(entry: AutoEntry): AutoSetting {
 
 /**
  * Reads the entries, applies `change` and writes the result only if no other session wrote meanwhile, trying again
- * if one did. A `change` that answers undefined writes nothing.
+ * if one did. A `change` that answers undefined writes nothing. Says whether the store ended up as `change` made it.
  */
 async function changeEntries(
   $: EngineInterface,
   now: number,
   change: (entries: AutoEntry[]) => AutoEntry[] | undefined,
-): Promise<void> {
+): Promise<boolean> {
   for (let tries = 0; tries < WRITE_ATTEMPTS; tries += 1) {
     const isDone = await attempt(() => writeEntries($, now, change))
 
     if (isDone !== false) {
-      return
+      return isDone === true
     }
   }
+
+  return false
 }
 
 /** One compare-and-set round. False means another session wrote first; true or undefined, nothing more to do. */

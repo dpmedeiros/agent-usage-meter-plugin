@@ -1,10 +1,10 @@
 import type { EngineInterface } from 'claude-code'
 
 import { stopAttempts } from './auto-attempts'
-import { loadSavedReading, syncShared, tick } from './controls'
+import { loadSavedReading, tick } from './controls'
 import type { Mod } from './mod'
 import { detached, quietly } from './quiet'
-import { currentSessionId, keepAuto } from './store'
+import { refresh } from './settings'
 
 export const COMMAND_NAME = 'usage-meter'
 const TICK_MS = 60_000
@@ -24,8 +24,8 @@ export function endSession(mod: Mod, reason: string): void {
 
 /**
  * Registers the command, starts the clock that keeps the band fresh (B6), and loads what the store holds. A hot reload
- * runs this again, so it starts the clock over. The store is read apart from the hook, each step on its own, so that
- * a store that hangs holds up nothing: not the session's start, and not the other steps.
+ * runs this again, so it starts the clock over. The store is read apart from the hook, so that a store that hangs
+ * holds up nothing: not the session's start.
  */
 export async function start($: EngineInterface, mod: Mod): Promise<void> {
   mod.ticker?.cancel()
@@ -33,9 +33,8 @@ export async function start($: EngineInterface, mod: Mod): Promise<void> {
 
   await quietly(() => registerCommand($))
 
-  detached(() => syncShared($, mod))
+  detached(() => refresh($, mod.queue))
   detached(() => loadSavedReading($))
-  detached(async () => keepAuto($, await currentSessionId($), await $.clock.now()))
 }
 
 async function registerCommand($: EngineInterface): Promise<void> {

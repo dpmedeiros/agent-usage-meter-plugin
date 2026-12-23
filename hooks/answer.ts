@@ -4,9 +4,9 @@ import { parseRequest } from './command'
 import type { Request } from './command'
 import { setBandOn, turnAutoOff, turnAutoOn } from './controls'
 import type { Mod } from './mod'
-import { readIsOn } from './state'
-import { currentSessionId, loadAuto } from './store'
-import type { AutoSetting } from './store'
+import { readAuto, readShared } from './state'
+import type { AutoSetting } from './state'
+import { currentSessionId } from './store'
 
 export const USAGE = 'Usage: /usage-meter [on|off|status|auto on|auto off|auto <15-99>]'
 const FAILED = 'usage-meter could not do that.'
@@ -38,10 +38,11 @@ async function answerRequest($: EngineInterface, mod: Mod, request: Request): Pr
 }
 
 async function statusLine($: EngineInterface, mod: Mod): Promise<string> {
-  const isOn = await readIsOn($)
-  const auto = await loadAuto($, mod.memory, await currentSessionId($))
+  const { isOn } = await readShared($)
+  const sessionId = await currentSessionId($)
+  const auto = sessionId === undefined ? null : await readAuto($, sessionId)
 
-  return `usage-meter is ${isOn ? 'on' : 'off'}. ${autoLine(auto, mod)}`
+  return `usage-meter is ${isOn.value ? 'on' : 'off'}. ${autoLine(auto ?? { isOn: false }, mod)}`
 }
 
 function autoLine(setting: AutoSetting, mod: Mod): string {
