@@ -98,6 +98,7 @@ These settle cases the rules above leave open.
 - **R22.** `status`, `auto on` and the `auto` button use the current session's saved setting even when it has not been loaded yet, as just after `/resume`. They may wait for that one read, but never for a save or a refresh. If it cannot be read, use `Auto off` and the P6 default.
 - **R23.** Pressing the `auto` button does what its label offered: `Auto off` turns automatic compaction on, and `Auto <n>%` turns it off, even if the saved setting differs from the label.
 - **R24.** Between sessions, the last choice to be saved wins. A choice that could not be saved applies in its own session and is saved when the store works again, even over a choice another session saved meanwhile.
+- **R25.** When a later automatic compaction choice for the same session is made while an earlier one is still waiting, the later choice stands. The earlier one changes nothing when its wait ends, and its answer states the setting that applies.
 
 ## Deferred
 
