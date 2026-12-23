@@ -87,6 +87,13 @@ These settle cases the rules above leave open.
 - **R11.** Any refusal of a `Compact` press gives the P1 waiting toast, whatever the reason.
 - **R12.** The `as of` note (L5) appears in both layouts.
 - **R13.** The first automatic attempt is immediate. The threshold check uses `$.session.usage()` at the end of the turn.
+- **R14.** Every measurement the engine reports updates the reading and the time it was taken, even when no figure moved. The forecast and the `as of` age use that time.
+- **R15.** After a compaction or a change of session ID, show the engine's current context figure, or `Context —` when it has none, and the current session's automatic compaction setting. Update at once after a compaction, and otherwise within a minute.
+- **R16.** If saving `on`, `off`, the layout or an automatic compaction setting fails, this session keeps the chosen value until it is changed or saved. An older saved value never replaces it.
+- **R17.** `off` and turning automatic compaction off stop any pending attempt before anything is saved.
+- **R18.** Before each automatic compaction request, check the saved on/off value, so that `off` in another session applies at once. If it cannot be read, use this session's value.
+- **R19.** A turn the user interrupted, or one that ended in an error, does not trigger automatic compaction.
+- **R20.** Below about 80 usable columns the collapsed line may wrap. Nothing may be cut off.
 
 ## Deferred
 
