@@ -8,7 +8,6 @@ import type { UsageMeterLayout, UsageMeterReading } from '../types'
 const layoutAtom = atom({ plugin: 'usage-meter', key: 'layout' } as const, 'collapsed')
 const isOnAtom = atom({ plugin: 'usage-meter', key: 'isOn' } as const, true)
 const readingAtom = atom({ plugin: 'usage-meter', key: 'reading' } as const, null)
-const contextAtom = atom({ plugin: 'usage-meter', key: 'contextPercent' } as const, null)
 const pulseAtom = atom({ plugin: 'usage-meter', key: 'pulse' } as const, 0)
 
 /** Everything the band reads from state. */
@@ -16,7 +15,6 @@ export type BandState = {
   isOn: boolean
   layout: UsageMeterLayout
   reading: UsageMeterReading | null
-  contextPercent: number | null
 }
 
 /** Reads the band's state. Made while the band draws, it subscribes the drawing to every value, `pulse` included. */
@@ -24,11 +22,10 @@ export async function readBandState($: EngineInterface): Promise<BandState> {
   const isOn = await read($, isOnAtom)
   const layout = await read($, layoutAtom)
   const reading = await read($, readingAtom)
-  const contextPercent = await read($, contextAtom)
 
   await read($, pulseAtom)
 
-  return { isOn, layout, reading, contextPercent }
+  return { isOn, layout, reading }
 }
 
 export async function readIsOn($: EngineInterface): Promise<boolean> {
@@ -59,11 +56,7 @@ export async function changeReading(
   await update($, readingAtom, change)
 }
 
-export async function writeContextPercent($: EngineInterface, percent: number | null): Promise<void> {
-  await update($, contextAtom, () => percent)
-}
-
-/** Redraws the band, for a change that no other value carries: the time passing or a session's settings. */
+/** Redraws the band, for a change no other value carries: the clock, the context figure, a session's settings. */
 export async function pulse($: EngineInterface): Promise<void> {
   await update($, pulseAtom, count => count + 1)
 }

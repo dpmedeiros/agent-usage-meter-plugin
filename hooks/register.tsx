@@ -1,15 +1,27 @@
-import type { Register } from 'claude-code'
+import type { EngineInterface, Register } from 'claude-code'
 
-import { actionsOf } from './actions'
 import { answerCommand } from './answer'
-import { afterMainTurn, stopAttempts } from './auto-compact'
+import { afterTurn, stopAttempts } from './auto-attempts'
 import { drawBand } from './band'
+import type { Actions } from './band'
 import { loadBandView } from './band-data'
+import { pressCompact, redrawAfterCompaction } from './compact-request'
+import { toggleAuto, toggleLayout } from './controls'
 import { COMMAND_NAME, endSession, start } from './lifecycle'
-import { recordFigures } from './measure'
+import { recordMeasurement } from './measure'
 import { createMod } from './mod'
+import type { Mod } from './mod'
 import { detached, quietly } from './quiet'
 import { pulse } from './state'
+
+/** What each button of the band does. None of them rejects. */
+function actionsOf($: EngineInterface, mod: Mod): Actions {
+  return {
+    compact: () => pressCompact($),
+    auto: () => quietly(() => toggleAuto($, mod)),
+    layout: () => quietly(() => toggleLayout($, mod)),
+  }
+}
 
 export const register: Register = (on, options) => {
   const mod = createMod(options)
@@ -27,11 +39,18 @@ export const register: Register = (on, options) => {
   })
 
   on('session.measure', async ($, e, next) => {
-    const moved = { isRateLimits: e.changed.includes('rateLimits'), isContext: e.changed.includes('context') }
-
-    await quietly(() => recordFigures($, e, moved))
+    await quietly(() => recordMeasurement($, mod, e.rateLimits))
 
     return next(e)
+  })
+
+  // The engine drops its context figure only after every hook of the compaction has returned.
+  on('session.compact', async ($, e, next) => {
+    try {
+      return await next(e)
+    } finally {
+      redrawAfterCompaction($)
+    }
   })
 
   on('turn.start', ($, e, next) => {
@@ -47,9 +66,7 @@ export const register: Register = (on, options) => {
   on('turn.complete', async ($, e, next) => {
     const result = await next(e)
 
-    if (e.agentId === undefined) {
-      afterMainTurn($, mod)
-    }
+    afterTurn($, mod, e)
 
     return result
   })

@@ -8,7 +8,7 @@ It is not published yet, so there is no marketplace install line. [docs/requirem
 
 The band has two layouts. It starts collapsed, and the layout you pick is shared by all your sessions.
 
-- **Collapsed** is one line: each limit as `5h 42% (2h 10m)`, then context as `Context 37%`.
+- **Collapsed** is one line: each limit as `5h 42% (2h 10m)`, then context as `Context 37%`. On a narrow window (below about 80 columns) the line wraps onto more rows. Nothing is cut off.
 - **Expanded** gives each limit its own row with a bar, the percentage, `resets in 2h 10m` and a forecast. Context has a row with a bar.
 
 Limits appear in the order `5h`, `Week`, `Spend`, when Claude Code reports them. A limit that has reset disappears. With none to show, the band says `limits not reported yet`.
@@ -39,9 +39,13 @@ Claude Code reports limits only after the first reply of a session. Until then t
 
 It is off in a new session. When it is on, the conversation is compacted after a turn finishes with context use at or above the threshold. Turning it on never compacts by itself. Subagents never trigger it.
 
-Claude Code may refuse to compact while a turn is still ending. The mod then tries again every second, five tries in all. It gives up silently after that, or as soon as a new turn starts or you turn automatic compaction off. If Claude Code skips the compaction, you get a toast and no new try until the next turn finishes.
+A turn you interrupted, or one that ended in an error or a refusal, never triggers it. The next answered turn does.
 
-The setting belongs to the session, so it survives a restart and `/resume`. The mod keeps settings for the 100 most recently used sessions, and drops those unused for 90 days.
+Before each request the mod checks the saved on/off value, so `/usage-meter off` in another session applies at once. If the value cannot be read, the mod uses this session's own.
+
+Claude Code may refuse to compact while a turn is still ending. The mod then tries again every second, five tries in all. It gives up silently after that, or as soon as a new turn starts or you turn automatic compaction off. Turning it off, or `/usage-meter off`, stops the tries before the choice is saved, however slow the save is. If Claude Code skips the compaction, you get a toast and no new try until the next turn finishes.
+
+The setting belongs to the session ID, so it survives a restart and `/resume`. While Claude Code runs, the mod remembers the setting of each session it has met. In the store it keeps the 100 most recently used sessions, and drops those unused for 90 days. An open session refreshes its own entry once a day.
 
 ## Command
 
@@ -63,9 +67,10 @@ Requests are lower case. Anything else answers with the usage line and changes n
 ## Known limits
 
 - The forecast assumes your pace stays steady. It learns nothing about your usual rhythm.
-- Context has no figure before the first reply or just after a compaction, so the band shows `Context —`.
+- Context has no figure before the first reply or just after a compaction, so the band shows `Context —`. The band reads the figure from Claude Code as it draws, so after a compaction it updates at once, and after `/clear` or `/resume` within a minute.
 - Times refresh once a minute. The band's on or off state and layout reach other open sessions within a minute too.
-- If Claude Code's store fails, the mod keeps its settings in memory until the session ends, and the band works as before.
+- If Claude Code's store cannot save a choice (`on`, `off`, the layout or an automatic compaction setting), this session keeps what you chose, and an older saved value never replaces it. The choice is lost when Claude Code restarts or the mod reloads, and other sessions do not see it.
+- A store or usage call that hangs delays only the work that needs it. It does not hold up the start of a session.
 - It has been tested against the engine's test kit only. How it looks on a real terminal and in the desktop app has not been checked.
 
 ## Privacy
@@ -79,7 +84,7 @@ claude plugin test .       # unit tests and acceptance tests
 claude plugin validate .   # manifest, hooks and types
 ```
 
-The pure rules live in `hooks/limits.ts`, `hooks/context.ts`, `hooks/format.ts`, `hooks/compaction.ts` and `hooks/command.ts`. The rest of `hooks/` connects them to Claude Code. `acceptance/` holds the acceptance suite, which this repository treats as read-only.
+The pure rules live in `hooks/limits.ts`, `hooks/context.ts`, `hooks/format.ts`, `hooks/compaction.ts` and `hooks/command.ts`. The rest of `hooks/` connects them to Claude Code: `compact-request.ts` is one request to compact, from the button or from `auto-attempts.ts`, which decides when and how often to ask. `acceptance/` holds the acceptance suite, which this repository treats as read-only.
 
 ## License
 

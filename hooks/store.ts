@@ -26,12 +26,31 @@ type AutoEntry = AutoSetting & { id: string; touchedAt: number }
 
 export type Shared = { isOn?: boolean; layout?: UsageMeterLayout }
 
+/** A setting every session shares. */
+export type SharedKey = keyof Shared
+
 async function attempt<T>(work: () => Promise<T>): Promise<T | undefined> {
   try {
     return await work()
   } catch {
     return undefined
   }
+}
+
+/** Whether `work` finished without failing. */
+async function succeeds(work: () => Promise<unknown>): Promise<boolean> {
+  try {
+    await work()
+
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** The ID of the session now running, which `/clear` and `/resume` change; undefined when the engine cannot say. */
+export async function currentSessionId($: EngineInterface): Promise<string | undefined> {
+  return attempt(() => $.session.id())
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -42,13 +61,20 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 // Settings for every session (M1, B5)
 // ---------------------------------------------------------------------------------------------------------------
 
+/** The saved band switch, or undefined when it is unset, invalid or unreadable. */
+export async function loadSavedIsOn($: EngineInterface): Promise<boolean | undefined> {
+  const isOn = await attempt(() => $.store.get(KEY_IS_ON))
+
+  return typeof isOn === 'boolean' ? isOn : undefined
+}
+
 /** The saved band switch and layout; a value that is unset, invalid or unreadable is left out. */
 export async function loadShared($: EngineInterface): Promise<Shared> {
-  const isOn = await attempt(() => $.store.get(KEY_IS_ON))
+  const isOn = await loadSavedIsOn($)
   const layout = await attempt(() => $.store.get(KEY_LAYOUT))
   const shared: Shared = {}
 
-  if (typeof isOn === 'boolean') {
+  if (isOn !== undefined) {
     shared.isOn = isOn
   }
   if (layout === 'collapsed' || layout === 'expanded') {
@@ -58,12 +84,13 @@ export async function loadShared($: EngineInterface): Promise<Shared> {
   return shared
 }
 
-export async function saveIsOn($: EngineInterface, isOn: boolean): Promise<void> {
-  await attempt(() => $.store.set(KEY_IS_ON, isOn))
+/** Each save says whether it landed: a value that did not stays this session's own (R16). */
+export async function saveIsOn($: EngineInterface, isOn: boolean): Promise<boolean> {
+  return succeeds(() => $.store.set(KEY_IS_ON, isOn))
 }
 
-export async function saveLayout($: EngineInterface, layout: UsageMeterLayout): Promise<void> {
-  await attempt(() => $.store.set(KEY_LAYOUT, layout))
+export async function saveLayout($: EngineInterface, layout: UsageMeterLayout): Promise<boolean> {
+  return succeeds(() => $.store.set(KEY_LAYOUT, layout))
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -83,8 +110,38 @@ export async function loadReading($: EngineInterface): Promise<UsageMeterReading
   return limits.length === 0 ? undefined : { readAt: saved.readAt, isLive: false, limits }
 }
 
-export async function saveReading($: EngineInterface, readAt: number, limits: UsageMeterLimit[]): Promise<void> {
-  await attempt(() => $.store.set(KEY_READING, { readAt, limits }))
+/** Writes one reading at a time, so that a slow write cannot land after a newer one. */
+export type ReadingSaver = { isWriting: boolean; waiting?: SavedReading }
+
+type SavedReading = { readAt: number; limits: UsageMeterLimit[] }
+
+export function createReadingSaver(): ReadingSaver {
+  return { isWriting: false }
+}
+
+/** Saves the reading, or leaves it as the next one to save while an earlier write is still going. Never rejects. */
+export async function saveReading($: EngineInterface, saver: ReadingSaver, reading: SavedReading): Promise<void> {
+  if (saver.isWriting) {
+    saver.waiting = reading
+
+    return
+  }
+
+  saver.isWriting = true
+
+  try {
+    let next: SavedReading | undefined = reading
+
+    while (next !== undefined) {
+      const writing: SavedReading = next
+
+      saver.waiting = undefined
+      await attempt(() => $.store.set(KEY_READING, writing))
+      next = saver.waiting
+    }
+  } finally {
+    saver.isWriting = false
+  }
 }
 
 function isLimit(value: unknown): value is UsageMeterLimit {
@@ -125,20 +182,23 @@ export async function loadAuto(
   return entry === undefined ? { isOn: false } : settingOf(entry)
 }
 
-/** Remembers and saves a session's setting. A session whose ID is unknown has it in memory alone. */
+/** Remembers a session's setting at once, for this process, whether or not it can be saved (R16). */
+export function rememberAuto(memory: AutoMemory, sessionId: string | undefined, setting: AutoSetting): void {
+  if (sessionId !== undefined) {
+    memory.set(sessionId, setting)
+  }
+}
+
+/** Saves a session's setting. A session whose ID is unknown has it in memory alone. Never rejects. */
 export async function saveAuto(
   $: EngineInterface,
-  memory: AutoMemory,
   change: { sessionId: string | undefined; setting: AutoSetting; now: number },
 ): Promise<void> {
   const { sessionId, setting, now } = change
 
-  if (sessionId === undefined) {
-    return
+  if (sessionId !== undefined) {
+    await changeEntries($, now, entries => withEntry(entries, entryOf(sessionId, setting, now)))
   }
-
-  memory.set(sessionId, setting)
-  await changeEntries($, now, entries => withEntry(entries, entryOf(sessionId, setting, now)))
 }
 
 /** Marks a saved session setting as in use, when it has not been touched for a day. */

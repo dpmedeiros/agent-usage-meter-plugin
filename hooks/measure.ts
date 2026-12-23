@@ -1,31 +1,33 @@
-import type { EngineInterface, SessionContextUsage, SessionRateLimit } from 'claude-code'
+import type { EngineInterface, SessionRateLimit } from 'claude-code'
 
 import type { UsageMeterLimit } from '../types'
 import { isShownKind } from './limits'
+import type { Mod } from './mod'
 import { detached } from './quiet'
-import { changeReading, writeContextPercent } from './state'
+import { changeReading, pulse } from './state'
 import { saveReading } from './store'
 
-/** What the engine measured: the units of `$.session.usage()` the band reads. */
-export type Figures = { rateLimits: readonly SessionRateLimit[]; context: SessionContextUsage }
-
-/** Which of the units moved since the last measurement. */
-export type Moved = { isRateLimits: boolean; isContext: boolean }
-
 /**
- * Takes the figures into what the band reads, and saves a non-empty reading of limits for the next session (L5).
- * A report of no limits keeps the last reading but no longer calls it live, so the band says how old it is.
+ * Takes what the engine measured into the reading the band shows, and saves a non-empty one for the next session
+ * (L5). Every measurement counts, even one in which no figure moved: it is the time the figures were last known to be
+ * true (R14). A report of no limits keeps the last reading but no longer calls it live, so the band says how old it is.
+ *
+ * Context is not kept here: the band reads it from the engine as it draws, so it cannot be out of date. This only
+ * redraws the band.
  */
-export async function recordFigures($: EngineInterface, figures: Figures, moved: Moved): Promise<void> {
-  if (moved.isContext) {
-    await writeContextPercent($, figures.context.percent ?? null)
-  }
-  if (moved.isRateLimits) {
-    await recordLimits($, shownLimits(figures.rateLimits))
+export async function recordMeasurement(
+  $: EngineInterface,
+  mod: Mod,
+  rateLimits: readonly SessionRateLimit[],
+): Promise<void> {
+  try {
+    await recordLimits($, mod, shownLimits(rateLimits))
+  } finally {
+    await pulse($)
   }
 }
 
-async function recordLimits($: EngineInterface, limits: UsageMeterLimit[]): Promise<void> {
+async function recordLimits($: EngineInterface, mod: Mod, limits: UsageMeterLimit[]): Promise<void> {
   if (limits.length === 0) {
     await changeReading($, held => (held === null ? null : { ...held, isLive: false }))
 
@@ -35,7 +37,7 @@ async function recordLimits($: EngineInterface, limits: UsageMeterLimit[]): Prom
   const readAt = await $.clock.now()
 
   await changeReading($, () => ({ readAt, isLive: true, limits }))
-  detached(() => saveReading($, readAt, limits))
+  detached(() => saveReading($, mod.readingSaver, { readAt, limits }))
 }
 
 /** The limits the band shows, copied field by field: JSON data holds no undefined. */

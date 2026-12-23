@@ -19,9 +19,10 @@ declare module 'claude-code' {
       isOn: boolean
       /** The reading the band shows, or null before there is one. */
       reading: UsageMeterReading | null
-      /** The engine's context percentage, or null when it reports none. */
-      contextPercent: number | null
-      /** Counts changes the band must redraw for that no other value carries: the clock and the session's settings. */
+      /**
+       * Counts changes the band must redraw for that no other value carries: the clock, the context figure (which the
+       * band reads from the engine as it draws) and the session's settings.
+       */
       pulse: number
     }
   }

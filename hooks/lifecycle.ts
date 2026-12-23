@@ -1,12 +1,10 @@
 import type { EngineInterface } from 'claude-code'
 
-import { stopAttempts } from './auto-compact'
+import { stopAttempts } from './auto-attempts'
 import { loadSavedReading, syncShared, tick } from './controls'
-import { recordFigures } from './measure'
 import type { Mod } from './mod'
 import { detached, quietly } from './quiet'
-import { currentSessionId } from './session'
-import { keepAuto } from './store'
+import { currentSessionId, keepAuto } from './store'
 
 export const COMMAND_NAME = 'usage-meter'
 const TICK_MS = 60_000
@@ -25,18 +23,19 @@ export function endSession(mod: Mod, reason: string): void {
 }
 
 /**
- * Registers the command, loads what the band shows from the store and the engine, and starts the clock that keeps its
- * times fresh (B6). A hot reload runs this again, so it starts the clock over. Each step is independent of the rest.
+ * Registers the command, starts the clock that keeps the band fresh (B6), and loads what the store holds. A hot reload
+ * runs this again, so it starts the clock over. The store is read apart from the hook, each step on its own, so that
+ * a store that hangs holds up nothing: not the session's start, and not the other steps.
  */
 export async function start($: EngineInterface, mod: Mod): Promise<void> {
-  await quietly(() => registerCommand($))
-  await quietly(() => syncShared($, mod))
-  await quietly(() => loadSavedReading($))
-  await quietly(async () => recordFigures($, await $.session.usage(), { isRateLimits: false, isContext: true }))
-  await quietly(async () => keepAuto($, await currentSessionId($), await $.clock.now()))
-
   mod.ticker?.cancel()
   mod.ticker = $.clock.every(TICK_MS, () => detached(() => tick($, mod)))
+
+  await quietly(() => registerCommand($))
+
+  detached(() => syncShared($, mod))
+  detached(() => loadSavedReading($))
+  detached(async () => keepAuto($, await currentSessionId($), await $.clock.now()))
 }
 
 async function registerCommand($: EngineInterface): Promise<void> {

@@ -1,4 +1,5 @@
 # Written by the engine each time it loads the mod from this folder.
 .claude-plugin/types/
+/tsconfig.json
 node_modules/
 *.tsbuildinfo
