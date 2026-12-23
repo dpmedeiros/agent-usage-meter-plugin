@@ -15,6 +15,7 @@ import {
   expectBandAbsent,
   expectBandPresent,
   labelOf,
+  letTheModReread,
   measure,
   mountBand,
   openRig,
@@ -32,13 +33,6 @@ const OFF = 'usage-meter is now off.'
 const AUTO_OFF = 'Automatic compaction is off.'
 /** Longer than the five attempts at a refused compaction take. */
 const SLOW = 10 * SECOND
-
-/** Time and engine events that could make the mod read its saved values again. */
-async function letTheModReread(rig: Rig): Promise<void> {
-  await rig.clock.advance(5 * MINUTE)
-  await measure(rig, { contextPercent: 5 })
-  await runTurn(rig, 6)
-}
 
 test('off that cannot be saved holds, and stops automatic compaction', async ($, on) => {
   const rig = await openRig({ $, on })

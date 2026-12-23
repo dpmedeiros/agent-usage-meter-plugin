@@ -37,6 +37,7 @@ export const SUMMARY: SessionMessage = { role: 'user', text: 'summary of the con
 const PERSON = { kind: 'composer' } as const
 const PRESENTATION = { isFullscreen: false, columns: 80 } as const
 const CONTEXT_WINDOW = 200_000
+const LOOK_STEP = 50
 const BAND_PROPS = {
   hasSurvey: false,
   isCollapsed: false,
@@ -72,6 +73,16 @@ export function createDisk(): Disk {
   return new Map()
 }
 
+/**
+ * What `$.state` keeps for the session. Hand one to two rigs, one test each, together with their disk, to reload the
+ * mod: each test loads the mod's modules afresh, and `$.state` and `$.store` outlive that as they do in a session.
+ */
+export type HeldState = Map<string, unknown>
+
+export function createHeldState(): HeldState {
+  return new Map()
+}
+
 /** What the stand-ins hold and have recorded. A test sets the first group and reads the second. */
 export type Rig = {
   $: Engine
@@ -90,6 +101,15 @@ export type Rig = {
   /** How long the store takes to answer. A write lands when it answers. */
   readMs: number
   writeMs: number
+  /** Delays for the next writes, one each, before `writeMs` applies again. */
+  nextWriteMs: number[]
+  /** Whether a slow read answers what stood when it was asked, or what stands as it answers. */
+  readsAsOf: 'ask' | 'answer'
+  /** Reads or writes asked for while this is set never answer, unless the test calls `releaseStore`. */
+  isReadHung: boolean
+  isWriteHung: boolean
+  /** Lets go each read and write that hangs, in the order they were asked for. */
+  hanging: (() => void)[]
   isUsageBroken: boolean
 
   storeChanges: StoreChange[]
@@ -115,6 +135,11 @@ export type RigSetup = {
   sessionId?: string
   isStoreBroken?: boolean
   isUsageBroken?: boolean
+  readMs?: number
+  /** The store neither reads nor writes, from before the session starts. */
+  isStoreHung?: boolean
+  /** Given when the test reloads the mod. Without it `$.state` starts empty, as in a new process. */
+  state?: HeldState
 }
 
 function createRig(setup: RigSetup): Rig {
@@ -131,8 +156,13 @@ function createRig(setup: RigSetup): Rig {
     isStoreBroken: setup.isStoreBroken ?? false,
     isReadBroken: false,
     isWriteBroken: false,
-    readMs: 0,
+    readMs: setup.readMs ?? 0,
     writeMs: 0,
+    nextWriteMs: [],
+    readsAsOf: 'answer',
+    isReadHung: setup.isStoreHung ?? false,
+    isWriteHung: setup.isStoreHung ?? false,
+    hanging: [],
     isUsageBroken: setup.isUsageBroken ?? false,
     storeChanges: [],
     compactTimes: [],
@@ -149,6 +179,9 @@ function createRig(setup: RigSetup): Rig {
   }
 
   registerStore(rig, on)
+  if (setup.state !== undefined) {
+    registerState(setup.state, on)
+  }
   registerSession(rig, on)
   registerTurns(rig, on)
   registerUi(rig, on)
@@ -158,32 +191,89 @@ function createRig(setup: RigSetup): Rig {
 }
 
 function registerStore(rig: Rig, on: On): void {
-  on('store.get', async (_, e) => {
-    await delay(rig, rig.readMs)
-
-    return readEntry(rig, e.key, e.isVersioned === true)
-  })
+  on('store.get', (_, e) => answerRead(rig, () => readEntry(rig, e.key, e.isVersioned === true)))
+  on('store.keys', () =>
+    answerRead(rig, () => (failsReads(rig) ? { deny: 'the disk is gone' } : { value: [...rig.disk.keys()] })),
+  )
   on('store.set', async (_, e) => {
-    await delay(rig, rig.writeMs)
+    await waitToWrite(rig)
 
     return writeEntry(rig, e)
   })
   on('store.delete', async (_, e) => {
-    await delay(rig, rig.writeMs)
+    await waitToWrite(rig)
 
     return deleteEntry(rig, e)
   })
-  on('store.keys', async () => {
-    await delay(rig, rig.readMs)
+}
 
-    return failsReads(rig) ? { deny: 'the disk is gone' } : { value: [...rig.disk.keys()] }
-  })
+async function answerRead<T>(rig: Rig, read: () => T): Promise<T> {
+  const asked = read()
+  const { readsAsOf } = rig
+  await (rig.isReadHung ? hang(rig) : delay(rig, rig.readMs))
+
+  return readsAsOf === 'ask' ? asked : read()
+}
+
+async function waitToWrite(rig: Rig): Promise<void> {
+  const ms = rig.nextWriteMs.shift() ?? rig.writeMs
+  await (rig.isWriteHung ? hang(rig) : delay(rig, ms))
+}
+
+function hang(rig: Rig): Promise<void> {
+  return new Promise(resolve => rig.hanging.push(resolve))
+}
+
+/** The store works again and answers what it was asked while it hung. */
+export async function releaseStore(rig: Rig): Promise<void> {
+  rig.isReadHung = false
+  rig.isWriteHung = false
+  for (const release of rig.hanging.splice(0)) {
+    release()
+    await rig.clock.settle()
+  }
+}
+
+/** The store works again, and what it was asked while it hung is never answered. */
+export function replaceStore(rig: Rig): void {
+  rig.isReadHung = false
+  rig.isWriteHung = false
 }
 
 async function delay(rig: Rig, ms: number): Promise<void> {
   if (ms > 0) {
     await rig.clock.sleep(ms)
   }
+}
+
+type StateKey = { key: string; id?: string }
+
+/**
+ * Starts the mod's `$.state` from `held` and keeps `held` up to date. The harness lets no test write that state, so a
+ * value held from before stands at version 0 until the mod writes it, where a session would give its real version.
+ */
+function registerState(held: HeldState, on: On): void {
+  function nameOf({ key, id }: StateKey): string {
+    return JSON.stringify([key, id])
+  }
+
+  on('state.get', async (_, e, next) => {
+    const beneath = await next(e)
+    const isWritten = beneath.value !== undefined && beneath.value.version > 0
+    if (e.plugin !== PLUGIN || isWritten || !held.has(nameOf(e))) {
+      return beneath
+    }
+
+    return { value: { value: held.get(nameOf(e)), version: 0 } }
+  })
+  on('state.set', async (_, e, next) => {
+    const result = await next(e)
+    if (result.value?.isSet === true) {
+      held.set(nameOf(e), JSON.parse(JSON.stringify(e.value)))
+    }
+
+    return result
+  })
 }
 
 function failsReads(rig: Rig): boolean {
@@ -388,11 +478,18 @@ function registerForbidden(rig: Rig, on: On): void {
 
 /** A rig whose session has started, with any work the mod began at the start finished. */
 export async function openRig(setup: RigSetup): Promise<Rig> {
-  const rig = createRig(setup)
-  await rig.$.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const { rig, started } = beginRig(setup)
+  await started
   await rig.clock.settle()
 
   return rig
+}
+
+/** A rig whose session is starting, for a store too slow to wait for. */
+export function beginRig(setup: RigSetup): { rig: Rig; started: Promise<unknown> } {
+  const rig = createRig(setup)
+
+  return { rig, started: rig.$.session.start({ cwd: '/', surface: 'terminal', isInteractive: true }) }
 }
 
 /**
@@ -567,6 +664,11 @@ export async function expand(band: Band): Promise<void> {
 
 /** Whether `work` finishes without the clock moving. */
 export async function finishesAtOnce(rig: Rig, work: Promise<unknown>): Promise<boolean> {
+  return finishesWithin(rig, 0, work)
+}
+
+/** Moves the clock on by `ms` and tells whether `work` has finished by then. */
+export async function finishesWithin(rig: Rig, ms: number, work: Promise<unknown>): Promise<boolean> {
   let isFinished = false
   void work.then(
     () => {
@@ -574,7 +676,44 @@ export async function finishesAtOnce(rig: Rig, work: Promise<unknown>): Promise<
     },
     () => undefined,
   )
-  await rig.clock.settle()
+  await rig.clock.advance(ms)
 
   return isFinished
+}
+
+/** The result of `work`, which must settle while the clock moves on by at most `ms`. The clock stops once it has. */
+export async function during<T>(rig: Rig, ms: number, work: Promise<T>): Promise<T> {
+  const settled = work.then(
+    () => undefined,
+    () => undefined,
+  )
+  const deadline = rig.clock.now() + ms
+  let isSettled = await finishesAtOnce(rig, settled)
+  while (!isSettled && rig.clock.now() < deadline) {
+    isSettled = await finishesWithin(rig, Math.min(LOOK_STEP, deadline - rig.clock.now()), settled)
+  }
+  expect(isSettled, `it finished within ${ms} ms`).toBe(true)
+
+  return work
+}
+
+/** Lets `work` go on by itself: over a store that hangs it may never finish, and is then dropped as the test ends. */
+export function leaveRunning(work: Promise<unknown>): void {
+  void work.catch(() => undefined)
+}
+
+/**
+ * Settles this session's automatic compaction setting by choosing it. The harness's clock does not move past a redraw
+ * that waits for the store, so a band that still has this setting to read stalls a test of a slow store until it times
+ * out, before it reaches what it is about.
+ */
+export async function chooseAutoOff(rig: Rig): Promise<void> {
+  expect(await ask(rig, 'auto off')).toBe('Automatic compaction is off.')
+}
+
+/** Time and engine events that could make the mod read its saved values again. */
+export async function letTheModReread(rig: Rig): Promise<void> {
+  await rig.clock.advance(5 * MINUTE)
+  await measure(rig, { contextPercent: 5 })
+  await runTurn(rig, 6)
 }
