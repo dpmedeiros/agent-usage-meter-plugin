@@ -2,15 +2,15 @@ import type { EngineInterface } from 'claude-code'
 
 import { stopAttempts } from './auto-attempts'
 import type { Mod } from './mod'
-import { chooseAuto, chooseShared, refresh, settingOf, settingWithThreshold } from './settings'
+import { chooseAuto, chooseShared, refresh, settingWithThreshold } from './settings'
 import { changeReading, pulse, readReading } from './state'
 import type { AutoSetting, HeldAuto } from './state'
 import { currentSessionId, loadReading } from './store'
 
 // What a person's choices change. A choice is held in `$.state` first and saved afterwards, so none of these waits for
 // a save, and a store that fails or hangs changes nothing here (R16, R21). Only two things wait for a read of the
-// store: the `auto` button, until the session's setting has been loaded, and `auto on` without a number, which needs
-// the session's last threshold (M3). A store that hangs holds up that one command or press and no other hook.
+// store, and never the queue: `auto on` without a number and the `auto` button, which need the session's setting
+// (M3, R22). A store that hangs holds up that one command or press and no other hook.
 
 /** Shows or hides the band for every session. Hiding also ends the attempts of automatic compaction (M1, R17). */
 export async function setBandOn($: EngineInterface, mod: Mod, isOn: boolean): Promise<void> {
@@ -34,7 +34,7 @@ export async function turnAutoOn($: EngineInterface, mod: Mod, percent?: number)
   const sessionId = await knownSessionId($)
 
   if (percent === undefined) {
-    await settingWithThreshold($, mod.queue, sessionId)
+    await settingWithThreshold($, sessionId)
   }
 
   return chooseAuto($, mod.queue, {
@@ -56,11 +56,12 @@ function heldOff(held: HeldAuto | null): AutoSetting {
   return held?.percent === undefined ? { isOn: false } : { isOn: false, percent: held.percent }
 }
 
-/** The `auto` button: on when it is off, off when it is on (B4). */
-export async function toggleAuto($: EngineInterface, mod: Mod): Promise<void> {
-  const held = await settingOf($, mod.queue, await knownSessionId($))
+/** The `auto` button: it does what its label offered, whatever is held now (B4, R23). */
+export async function toggleAuto($: EngineInterface, mod: Mod, isAutoOn: boolean): Promise<void> {
+  await (isAutoOn ? turnAutoOff($, mod) : turnAutoOn($, mod))
 
-  await (held?.isOn === true ? turnAutoOff($, mod) : turnAutoOn($, mod))
+  // The band may have been drawn for the session that came before, whose setting this choice does not change.
+  await pulse($)
 }
 
 /** The session now running. A setting belongs to a session ID, so there is nothing to change without one. */

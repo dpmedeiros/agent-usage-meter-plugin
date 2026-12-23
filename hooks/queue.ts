@@ -2,8 +2,10 @@ import { quietly } from './quiet'
 
 /**
  * The store work for settings, one step at a time: a refresh cannot overlap a save, and saves land in the order they
- * were asked for. `waiting` counts the steps not yet finished. Held in this process; a step of a process that has
- * reloaded may overlap one of the new, which the held values (`isUnsaved`) make harmless.
+ * were asked for. `waiting` counts the steps not yet finished. Held in this process; a step begun before a hot
+ * reload may overlap one of the new. The held `isUnsaved` marker protects a choice not yet saved, but not one already
+ * saved: an old refresh that read the store before the save landed may replace it with the older saved value, until
+ * the next refresh a minute later.
  */
 export type Queue = { last: Promise<void>; waiting: number }
 

@@ -4,6 +4,7 @@ import { createCycle } from './auto-attempts'
 import type { Auto } from './auto-attempts'
 import { thresholdFrom } from './compaction'
 import { createQueue } from './queue'
+import type { Queue } from './queue'
 import { createReadingSaver } from './store'
 import type { ReadingSaver } from './store'
 
@@ -13,6 +14,7 @@ import type { ReadingSaver } from './store'
  * writes the saved reading one write at a time.
  */
 export type Mod = Auto & {
+  queue: Queue
   readingSaver: ReadingSaver
   ticker?: Timer
 }

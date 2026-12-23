@@ -69,9 +69,10 @@ Requests are lower case. Anything else answers with the usage line and changes n
 - The forecast assumes your pace stays steady. It learns nothing about your usual rhythm.
 - Context has no figure before the first reply or just after a compaction, so the band shows `Context —`. The band reads the figure from Claude Code as it draws, so after a compaction it updates at once, and after `/clear` or `/resume` within a minute.
 - Times refresh once a minute. The band's on or off state and layout reach other open sessions within a minute too.
+- Between sessions, the last choice to be saved wins. A choice that could not be saved applies in its own session, and is saved when the store works again, even over a choice another session saved meanwhile.
 - If Claude Code's store cannot save a choice (`on`, `off`, the layout or an automatic compaction setting), this session keeps what you chose, and an older saved value never replaces it. A hot reload of the mod keeps the choice, and the mod tries to save it again every minute. The choice is lost when Claude Code restarts, and other sessions do not see it until it is saved.
-- A store or usage call that hangs delays only the work that needs it. It does not hold up the start of a session, a prompt, a turn or the drawing of the band. Until a session's saved automatic compaction setting has been read, the band shows `Auto off`. `auto on` without a number waits for it, because it needs the session's last threshold.
-- Both layouts have been seen in a real terminal. Compaction and the desktop app have not.
+- A store or usage call that hangs delays only the work that needs it. It does not hold up the start of a session, a prompt, a turn or the drawing of the band. Until a session's saved automatic compaction setting has been read, the band shows `Auto off`. `status`, `auto on` and the Auto button read it first, and wait for that one read only, never for a save. If it cannot be read, they use `Auto off` and the default threshold. The Auto button does what its label offered: `Auto off` turns automatic compaction on and `Auto 45%` turns it off, even if the saved setting has changed since.
+- Both layouts and manual compaction (the Compact button) have been seen in a live terminal session. Automatic compaction and the desktop app have not.
 
 ## Privacy
 

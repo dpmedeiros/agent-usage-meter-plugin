@@ -5,10 +5,12 @@ import { bandModel } from './band-model'
 import type { BandModel } from './band-model'
 import type { Mod } from './mod'
 import { readAuto, readBandState } from './state'
+import type { HeldAuto } from './state'
 import { currentSessionId } from './store'
 
-/** What the band draws: the model, the layout and the label of the `auto` button. */
-export type BandView = { model: BandModel; layout: UsageMeterLayout; autoLabel: string }
+/** What the band draws: the model, the layout and the `auto` button: its label, and whether
+ * the setting the label shows is on. */
+export type BandView = { model: BandModel; layout: UsageMeterLayout; isAutoOn: boolean; autoLabel: string }
 
 /**
  * Reads what the band draws from. The reads of state subscribe the drawing, so a change to any of them redraws it,
@@ -25,17 +27,17 @@ export async function loadBandView($: EngineInterface, mod: Mod): Promise<BandVi
 
   const now = await $.clock.now()
   const contextPercent = await currentContextPercent($)
-  const autoLabel = await autoLabelOf($, mod)
+  const auto = await heldAuto($)
+  const autoLabel = auto?.isOn === true ? `Auto ${auto.percent ?? mod.defaultPercent}%` : 'Auto off'
 
-  return { model: bandModel(reading, contextPercent, now), layout, autoLabel }
+  return { model: bandModel(reading, contextPercent, now), layout, isAutoOn: auto?.isOn === true, autoLabel }
 }
 
-/** The label of the `auto` button: `Auto off` until the session's setting has been loaded or chosen. */
-async function autoLabelOf($: EngineInterface, mod: Mod): Promise<string> {
+/** The session's held setting: null until it has been loaded or chosen, which drawing does not wait for. */
+async function heldAuto($: EngineInterface): Promise<HeldAuto | null> {
   const sessionId = await currentSessionId($)
-  const auto = sessionId === undefined ? null : await readAuto($, sessionId)
 
-  return auto?.isOn === true ? `Auto ${auto.percent ?? mod.defaultPercent}%` : 'Auto off'
+  return sessionId === undefined ? null : readAuto($, sessionId)
 }
 
 /** The engine's context figure, or null when it has none or cannot say. */

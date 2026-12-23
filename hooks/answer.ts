@@ -4,7 +4,8 @@ import { parseRequest } from './command'
 import type { Request } from './command'
 import { setBandOn, turnAutoOff, turnAutoOn } from './controls'
 import type { Mod } from './mod'
-import { readAuto, readShared } from './state'
+import { settingOf } from './settings'
+import { readShared } from './state'
 import type { AutoSetting } from './state'
 import { currentSessionId } from './store'
 
@@ -40,7 +41,7 @@ async function answerRequest($: EngineInterface, mod: Mod, request: Request): Pr
 async function statusLine($: EngineInterface, mod: Mod): Promise<string> {
   const { isOn } = await readShared($)
   const sessionId = await currentSessionId($)
-  const auto = sessionId === undefined ? null : await readAuto($, sessionId)
+  const auto = sessionId === undefined ? null : await settingOf($, sessionId)
 
   return `usage-meter is ${isOn.value ? 'on' : 'off'}. ${autoLine(auto ?? { isOn: false }, mod)}`
 }

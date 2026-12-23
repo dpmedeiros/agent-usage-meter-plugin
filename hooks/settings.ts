@@ -10,10 +10,11 @@ import { currentSessionId, keepAuto, loadSavedAuto, loadShared, saveAuto, saveSh
 import type { SavedShared } from './store'
 
 // How the settings are held. `$.state` decides what a session shows, and survives a hot reload. A choice is held there
-// at once, marked unsaved, and saved afterwards. Everything that touches the store for a setting runs in the queue,
-// one step at a time, so a refresh cannot overlap a save and saves land in order. A step reads what is held when it
-// runs, and the store's older value never replaces a value marked unsaved: that is decided inside the write of the
-// held value, so no read that began earlier can undo it.
+// at once, marked unsaved, and saved afterwards. Saves and refreshes run in the queue, one step at a time, so a refresh
+// cannot overlap a save and saves land in order. A step reads what is held when it runs, and the store's older value
+// never replaces a value marked unsaved: that is decided inside the write of the held value, so no read that began
+// earlier can undo it. Loading a session's setting is only a read, outside the queue; it fills in a setting only if
+// none is held when it lands.
 
 const SHARED_KEYS: readonly SharedKey[] = ['isOn', 'layout']
 
@@ -57,26 +58,38 @@ export async function chooseAuto(
 // Reading a session's setting
 // ---------------------------------------------------------------------------------------------------------------
 
-/** A session's held setting, loaded from the store first if none is held yet. Null if the store has none to give. */
-export async function settingOf($: EngineInterface, queue: Queue, sessionId: string): Promise<HeldAuto | null> {
-  return (await readAuto($, sessionId)) ?? loadedAuto($, queue, sessionId)
+/**
+ * A session's held setting, read from the store first if none is held. Null if none is held and the store cannot be
+ * read. The read is outside the queue, and what it read is adopted only if nothing is held when it lands.
+ */
+export async function settingOf($: EngineInterface, sessionId: string): Promise<HeldAuto | null> {
+  return (await readAuto($, sessionId)) ?? loadedAuto($, sessionId)
 }
 
-/** Like `settingOf`, but also loads when the held setting does not know the session's threshold (M3). */
-export async function settingWithThreshold(
-  $: EngineInterface,
-  queue: Queue,
-  sessionId: string,
-): Promise<HeldAuto | null> {
+/** Like `settingOf`, but also reads when the held setting has no threshold, which `auto on` needs (M3). */
+export async function settingWithThreshold($: EngineInterface, sessionId: string): Promise<HeldAuto | null> {
   const held = await readAuto($, sessionId)
 
-  return held?.percent === undefined ? loadedAuto($, queue, sessionId) : held
+  return held?.percent === undefined ? loadedAuto($, sessionId) : held
 }
 
-async function loadedAuto($: EngineInterface, queue: Queue, sessionId: string): Promise<HeldAuto | null> {
-  await enqueue(queue, () => loadSavedIntoHeld($, sessionId))
+async function loadedAuto($: EngineInterface, sessionId: string): Promise<HeldAuto | null> {
+  const saved = await loadSavedAuto($, sessionId)
 
-  return readAuto($, sessionId)
+  if (saved === undefined) {
+    return readAuto($, sessionId)
+  }
+
+  return changeAuto($, sessionId, held => adoptSavedAuto(held, saved))
+}
+
+/** A setting held already is a choice and gains only a threshold. The read is of a session ID, so lands in its own. */
+function adoptSavedAuto(held: HeldAuto | null, saved: AutoSetting): HeldAuto {
+  if (held === null) {
+    return { ...saved, isUnsaved: false }
+  }
+
+  return held.percent === undefined && saved.percent !== undefined ? { ...held, percent: saved.percent } : held
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -121,7 +134,7 @@ async function syncAuto($: EngineInterface): Promise<void> {
   const held = await readAuto($, sessionId)
 
   if (held === null) {
-    await loadSavedIntoHeld($, sessionId)
+    await loadedAuto($, sessionId)
   } else if (held.isUnsaved) {
     await saveAutoHeld($, sessionId)
   }
@@ -178,25 +191,4 @@ async function saveAutoHeld($: EngineInterface, sessionId: string): Promise<void
 /** Whether a setting that was saved leaves the one now held nothing more to save. */
 function isCoveredBy(saved: HeldAuto, now: HeldAuto): boolean {
   return now.isOn === saved.isOn && (saved.percent === undefined || saved.percent === now.percent)
-}
-
-// ---------------------------------------------------------------------------------------------------------------
-// Loading what the store holds
-// ---------------------------------------------------------------------------------------------------------------
-
-/** Takes a session's saved setting into state. A setting held already is a choice and gains only a threshold. */
-async function loadSavedIntoHeld($: EngineInterface, sessionId: string): Promise<void> {
-  const saved = await loadSavedAuto($, sessionId)
-
-  if (saved !== undefined) {
-    await changeAuto($, sessionId, held => adoptSavedAuto(held, saved))
-  }
-}
-
-function adoptSavedAuto(held: HeldAuto | null, saved: AutoSetting): HeldAuto {
-  if (held === null) {
-    return { ...saved, isUnsaved: false }
-  }
-
-  return held.percent === undefined && saved.percent !== undefined ? { ...held, percent: saved.percent } : held
 }

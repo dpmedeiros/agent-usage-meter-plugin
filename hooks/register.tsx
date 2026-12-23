@@ -5,6 +5,7 @@ import { afterTurn, stopAttempts } from './auto-attempts'
 import { drawBand } from './band'
 import type { Actions } from './band'
 import { loadBandView } from './band-data'
+import type { BandView } from './band-data'
 import { pressCompact, redrawAfterCompaction } from './compact-request'
 import { toggleAuto, toggleLayout } from './controls'
 import { COMMAND_NAME, endSession, start } from './lifecycle'
@@ -15,10 +16,10 @@ import { detached, quietly } from './quiet'
 import { pulse } from './state'
 
 /** What each button of the band does. None of them rejects. */
-function actionsOf($: EngineInterface, mod: Mod): Actions {
+function actionsOf($: EngineInterface, mod: Mod, view: BandView): Actions {
   return {
     compact: () => pressCompact($),
-    auto: () => quietly(() => toggleAuto($, mod)),
+    auto: () => quietly(() => toggleAuto($, mod, view.isAutoOn)),
     layout: () => quietly(() => toggleLayout($, mod)),
   }
 }
@@ -87,7 +88,7 @@ export const register: Register = (on, options) => {
 
       const surroundings = { ui: $.ui.resolve(e), isTerminal: e.surface === 'terminal', columns: e.props.bodyColumns }
 
-      return drawBand(surroundings, view, actionsOf($, mod))
+      return drawBand(surroundings, view, actionsOf($, mod, view))
     } catch {
       return next(e)
     }

@@ -3,7 +3,6 @@ import type { EngineInterface, Timer, TurnCompleteInput } from 'claude-code'
 import { requestCompaction, showToast, skipToast } from './compact-request'
 import { shouldCompact } from './compaction'
 import { detached } from './quiet'
-import type { Queue } from './queue'
 import { settingOf } from './settings'
 import { readAuto, readShared } from './state'
 import { currentSessionId, loadSavedIsOn } from './store'
@@ -22,8 +21,8 @@ export function createCycle(): Cycle {
   return { epoch: 0, isRunning: false }
 }
 
-/** What automatic compaction reads. The settings themselves are in `$.state`; `queue` is how they are loaded. */
-export type Auto = { cycle: Cycle; defaultPercent: number; queue: Queue }
+/** What automatic compaction reads. The settings themselves are in `$.state`. */
+export type Auto = { cycle: Cycle; defaultPercent: number }
 
 /** Ends the attempts of the last turn: a main-conversation turn started, or automatic compaction went off (P4). */
 export function stopAttempts(cycle: Cycle): void {
@@ -53,7 +52,7 @@ export function afterTurn($: EngineInterface, auto: Auto, turn: TurnCompleteInpu
  */
 async function decideAndCompact($: EngineInterface, auto: Auto, epoch: number): Promise<void> {
   const sessionId = await currentSessionId($)
-  const setting = sessionId === undefined ? null : await settingOf($, auto.queue, sessionId)
+  const setting = sessionId === undefined ? null : await settingOf($, sessionId)
 
   if (sessionId === undefined || setting?.isOn !== true) {
     return
