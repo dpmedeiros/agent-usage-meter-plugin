@@ -70,6 +70,18 @@ Applies to `five_hour` (a 5-hour window) and `seven_day` (a 7-day window) with a
 - **M3.** `auto on` and `auto off` set automatic compaction for this session. `auto <n>` turns it on at a whole percentage from 15 to 99, for this session. Answers: `Automatic compaction is on at 45%.` and `Automatic compaction is off.` `auto on` uses the session's last threshold, or the P6 default.
 - **M4.** Anything else changes nothing and answers `Usage: /usage-meter [on|off|status|auto on|auto off|auto <15-99>]`.
 
+## Boundary rules
+
+These settle cases the rules above leave open.
+
+- **R1.** A time equal to now has passed. This applies to `resetsAt` (L6) and the run-out time (F5).
+- **R2.** `limit reached` applies to every shown limit at 100% or more, including before 10% of the window has elapsed and without a `resetsAt`.
+- **R3.** Treat a `resetsAt` that is not a valid time as absent.
+- **R4.** Percentages round half up. Compare the unrounded figure with colour thresholds and with 100.
+- **R5.** Context text is rounded as in L2. A bar's percentage is the rounded figure, held between 0 and 100. With no context figure the bar is empty and the colour is normal.
+- **R6.** An `autoCompactPercent` that is not a whole number is invalid and gives 30.
+- **R7.** Commands are lower case. Ignore whitespace around the request and accept any amount between words. `auto <n>` takes exactly two digits, with no sign, leading zero or decimal point.
+
 ## Deferred
 
 - Asking for limits before the first reply. The engine has no figure then, and the endpoint that does is undocumented. L5 covers the gap.
