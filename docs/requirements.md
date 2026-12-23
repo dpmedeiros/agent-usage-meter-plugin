@@ -92,7 +92,7 @@ These settle cases the rules above leave open.
 - **R16.** If saving `on`, `off`, the layout or an automatic compaction setting fails, this session keeps the chosen value until it is changed or saved. An older saved value never replaces it.
 - **R17.** `off` and turning automatic compaction off stop any pending attempt before anything is saved.
 - **R18.** Before each automatic compaction request, check the saved on/off value, so that `off` in another session applies at once. If it cannot be read, use this session's value.
-- **R19.** A turn the user interrupted, or one that ended in an error, does not trigger automatic compaction.
+- **R19.** A turn the user interrupted, or one that ended in an error or a refusal, does not trigger automatic compaction.
 - **R20.** Below about 80 usable columns the collapsed line may wrap. Nothing may be cut off.
 
 ## Deferred
