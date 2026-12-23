@@ -1,8 +1,85 @@
 # Usage Meter
 
-Usage Meter is a Claude Code mod that shows plan limits and context use in a band above the prompt. It estimates whether you will reach a limit before it resets, and can compact the conversation for you.
+Usage Meter is a Claude Code mod that shows your plan limits and context use in a band above the prompt. It estimates whether you will reach a limit before it resets, and can compact the conversation for you.
 
-It is under development. [docs/requirements.md](docs/requirements.md) defines the first version.
+It is not published yet, so there is no marketplace install line. [docs/requirements.md](docs/requirements.md) defines this first version.
+
+## What the band shows
+
+The band has two layouts. It starts collapsed, and the layout you pick is shared by all your sessions.
+
+- **Collapsed** is one line: each limit as `5h 42% (2h 10m)`, then context as `Context 37%`.
+- **Expanded** gives each limit its own row with a bar, the percentage, `resets in 2h 10m` and a forecast. Context has a row with a bar.
+
+Limits appear in the order `5h`, `Week`, `Spend`, when Claude Code reports them. A limit that has reset disappears. With none to show, the band says `limits not reported yet`.
+
+Percentages are rounded to a whole number and may pass 100. Bars stop at full. A limit takes the warning colour from 75% and the error colour from 90%. Context does so from 50% and 80%.
+
+### Forecast
+
+For the 5-hour and weekly limits the band estimates your pace once a tenth of the window has passed:
+
+- `on pace for 71%` is where use will stand at the reset if you keep going at the same rate.
+- `runs out in 1h 30m` means the limit will run out before the reset. The limit takes the error colour, and the collapsed line shows this text too.
+- `limit reached` means the limit is at 100% or more. `may have run out` means the estimated run-out time has already passed.
+
+The spend limit has no known window, so it only ever shows `limit reached`.
+
+### Saved readings
+
+Claude Code reports limits only after the first reply of a session. Until then the band shows the last reading it saved, followed by `as of 47m ago`. Once Claude Code reports limits, the note goes away.
+
+## Buttons
+
+- **Compact** compacts the conversation. It returns at once, because a compaction takes a while. If a turn is running, you get a toast asking you to wait for the turn to finish. If Claude Code skips the compaction, the toast gives its reason.
+- **Auto off** or **Auto 30%** turns automatic compaction on and off for the current session.
+- **Expand** or **Collapse** switches the layout.
+
+## Automatic compaction
+
+It is off in a new session. When it is on, the conversation is compacted after a turn finishes with context use at or above the threshold. Turning it on never compacts by itself. Subagents never trigger it.
+
+Claude Code may refuse to compact while a turn is still ending. The mod then tries again every second, five tries in all. It gives up silently after that, or as soon as a new turn starts or you turn automatic compaction off. If Claude Code skips the compaction, you get a toast and no new try until the next turn finishes.
+
+The setting belongs to the session, so it survives a restart and `/resume`. The mod keeps settings for the 100 most recently used sessions, and drops those unused for 90 days.
+
+## Command
+
+`/usage-meter` takes one request:
+
+| Request | What it does |
+| --- | --- |
+| `on`, `off` | Shows or hides the band in all sessions. `off` also pauses automatic compaction, and keeps each session's setting. |
+| `status` or nothing | Says whether the band is on and what automatic compaction is set to. |
+| `auto on`, `auto off` | Turns automatic compaction on or off for this session. `auto on` uses the session's last threshold. |
+| `auto 45` | Turns it on at a threshold from 15 to 99. It takes exactly two digits. |
+
+Requests are lower case. Anything else answers with the usage line and changes nothing.
+
+## Setting
+
+`autoCompactPercent` is the context use, from 15 to 99, at which automatic compaction compacts. The default is 30. A value that is not a whole number in that range counts as 30. A threshold you set with `auto` or the Auto button wins over it for that session.
+
+## Known limits
+
+- The forecast assumes your pace stays steady. It learns nothing about your usual rhythm.
+- Context has no figure before the first reply or just after a compaction, so the band shows `Context —`.
+- Times refresh once a minute. The band's on or off state and layout reach other open sessions within a minute too.
+- If Claude Code's store fails, the mod keeps its settings in memory until the session ends, and the band works as before.
+- It has been tested against the engine's test kit only. How it looks on a real terminal and in the desktop app has not been checked.
+
+## Privacy
+
+The mod makes no network requests, starts no processes, reads no files and calls no model. It never reads your conversation, prompts or tool input. It takes its figures from Claude Code, and stores only its own settings and the last limits reading through Claude Code's mod store.
+
+## Development
+
+```
+claude plugin test .       # unit tests and acceptance tests
+claude plugin validate .   # manifest, hooks and types
+```
+
+The pure rules live in `hooks/limits.ts`, `hooks/context.ts`, `hooks/format.ts`, `hooks/compaction.ts` and `hooks/command.ts`. The rest of `hooks/` connects them to Claude Code. `acceptance/` holds the acceptance suite, which this repository treats as read-only.
 
 ## License
 
