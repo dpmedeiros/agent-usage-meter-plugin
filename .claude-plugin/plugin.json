@@ -1,6 +1,6 @@
 {
   "name": "usage-meter",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Shows plan limits, a pace forecast and context use above the prompt, and can compact the conversation for you.",
   "author": { "name": "Daniel Medeiros" },
   "license": "Apache-2.0",

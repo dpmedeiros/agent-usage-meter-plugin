@@ -39,19 +39,36 @@ export async function chooseShared<K extends SharedKey>(
 
 /**
  * Holds a session's new setting, from the one held, and has it saved. Resolves the setting held, without waiting for
- * any store work.
+ * any store work. A choice that waited first passes `after`, the count of choices it saw before waiting: if a later
+ * choice was made meanwhile, that one stands, nothing is changed, and the setting held is what resolves (R25). The
+ * check is made in the same write as the change, so no other choice can come between.
  */
 export async function chooseAuto(
   $: EngineInterface,
   queue: Queue,
-  choice: { sessionId: string; change: (held: HeldAuto | null) => AutoSetting },
+  choice: { sessionId: string; change: (held: HeldAuto | null) => AutoSetting; after?: number },
 ): Promise<HeldAuto> {
-  const { sessionId, change } = choice
-  const held = await changeAuto($, sessionId, current => ({ ...change(current), isUnsaved: true }))
+  const { sessionId, change, after } = choice
+  const held = await changeAuto($, sessionId, current =>
+    isOvertaken(current, after) && current !== null ? current : chosen(current, change),
+  )
 
   detached(() => enqueue(queue, () => saveAutoHeld($, sessionId)))
 
   return held
+}
+
+/** How many choices have been made for the session so far. Loading and saving a setting are not choices. */
+export function choicesMade(held: HeldAuto | null): number {
+  return held?.choices ?? 0
+}
+
+function isOvertaken(current: HeldAuto | null, after: number | undefined): boolean {
+  return after !== undefined && choicesMade(current) !== after
+}
+
+function chosen(current: HeldAuto | null, change: (held: HeldAuto | null) => AutoSetting): HeldAuto {
+  return { ...change(current), isUnsaved: true, choices: choicesMade(current) + 1 }
 }
 
 // ---------------------------------------------------------------------------------------------------------------

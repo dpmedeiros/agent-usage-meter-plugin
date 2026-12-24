@@ -11,6 +11,7 @@ Two review rounds found the same kind of defect: a setting had several copies, a
 5. **A refresh never replaces an unsaved value.** This is checked inside the `update` that would replace it.
 6. **Requests check again.** Just before each automatic request, check the saved switch (R18), then the held switch and this session's held setting, with no store access between the last check and the request.
 7. **The store holds nothing up.** Drawing, `session.start` and turn hooks do not wait for the store. `status`, `auto on` and the `auto` button may wait for one read of a setting that is not loaded, never for the queue. A session known to have no saved setting is held as loaded. Turning automatic compaction on without a number, by command or button, reads again when no threshold is held.
+8. **A later choice is recognised by a count.** Each session's held setting carries `choices`, which every automatic compaction choice for that session raises by one. Loading, saving and clearing the marker leave it alone, and a missing count means none. A choice that waited for a read, such as `auto on` without a number, records the count first and changes nothing if the count differs inside the `update` that would write it (R25). The count is in `$.state`, so it needs no new shape: a value held before a hot reload counts as none.
 
 If the store hangs, the queue waits. Held values still apply, and nothing is lost that could have been saved.
 

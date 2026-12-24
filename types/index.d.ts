@@ -13,8 +13,12 @@ export type UsageMeterReading = { readAt: number; isLive: boolean; limits: Usage
 /** A setting this session holds. `isUnsaved` is true until the store has it; until then no saved value replaces it. */
 export type UsageMeterHeld<T> = { value: T; isUnsaved: boolean }
 
-/** A session's automatic compaction setting as held. `percent` is left out while no threshold is known. */
-export type UsageMeterHeldAuto = { isOn: boolean; percent?: number; isUnsaved: boolean }
+/**
+ * A session's automatic compaction setting as held. `percent` is left out while no threshold is known. `choices` counts
+ * the choices made for the session, so that a choice that waited can tell a later one was made; it is left out, meaning
+ * none, until one is made, and loading or saving a setting does not change it.
+ */
+export type UsageMeterHeldAuto = { isOn: boolean; percent?: number; isUnsaved: boolean; choices?: number }
 
 declare module 'claude-code' {
   interface PluginState {
